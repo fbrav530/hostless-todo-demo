@@ -1,0 +1,1 @@
+{"dependencies":{"express":"^4.19.2"},"description":"一个可以在 Hostless 免费档上部署的全栈待办应用示例：Node.js + Express，前后端一体，数据保存在应用自带的磁盘里。","engines":{"node":">=18"},"main":"server.js","name":"hostless-todo-demo","scripts":{"start":"node server.js"},"version":"1.0.0"}

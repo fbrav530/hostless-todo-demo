@@ -1,0 +1,23 @@
+# Hostless 应用配置（放在仓库根目录，Hostless 会自动读取）。
+# 文档：https://docs.hostless.cloud/app/hostlessfile
+
+build:
+  system: docker
+  dockerfile_path: "./Dockerfile"
+
+start_command: "npm start"
+
+# 只跑 1 个副本，规格收在免费共享池以内（全账号 0.5 核 / 1GB 内存）。
+scaling:
+  trigger: http_requests
+  min_cpu: 0.1
+  max_cpu: 0.5
+  min_memory: 128
+  max_memory: 512
+  min_replicas: 1
+  max_replicas: 1
+
+health_check:
+  type: http
+  http_path: "/health"
+  interval_in_seconds: 30

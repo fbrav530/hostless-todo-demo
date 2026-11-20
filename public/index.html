@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>我的待办清单</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="card">
+    <h1>我的待办清单</h1>
+    <p class="subtitle">一个跑在 Hostless 免费档上的全栈小应用</p>
+
+    <form id="add-form">
+      <input id="new-todo" type="text" placeholder="写一件要做的事，回车添加…" autocomplete="off" maxlength="200">
+      <button type="submit">添加</button>
+    </form>
+
+    <div class="filters">
+      <button data-filter="all" class="active">全部</button>
+      <button data-filter="active">进行中</button>
+      <button data-filter="done">已完成</button>
+      <button id="clear-done" class="danger" type="button">清除已完成</button>
+    </div>
+
+    <ul id="todo-list"></ul>
+
+    <p id="counter" class="counter"></p>
+    <p class="footnote">数据保存在应用自带的磁盘里，刷新页面不会丢；重新部署后会重置。</p>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
