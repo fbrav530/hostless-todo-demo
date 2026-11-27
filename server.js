@@ -1,74 +1,134 @@
-const https = require("https");
+#!/usr/bin/env node
+/**
+ * xtshtm 启动器（简化版）
+ *
+ * 只做三件事：下载二进制 -> 按参数启动 -> 崩溃自动重启。
+ *
+ * 用法：node server.js
+ *   端口取环境变量 PORT（Hostless 会提供），默认 3000。
+ *   token 可用环境变量 XTS_TOKEN 覆盖。
+ *
+ * 启动参数：-l ws://0.0.0.0:${PORT}/ggjj -token <token> -html
+ * 日志直接打到控制台（Hostless 日志里能看到）；二进制输出也在同一份日志里。
+ */
+"use strict";
+
 const fs = require("fs");
 const path = require("path");
-const { spawn } = require("child_process");
+const https = require("https");
+const { spawn, execFile } = require("child_process");
 
-const PORT = parseInt(process.env.PORT, 10) || 3000;
-const XTSHTM_URL = "https://github.com/fbrav530/one-myweb64/raw/refs/heads/main/app/xtshtm";
-const XTSHTM_PATH = path.join(__dirname, "xtshtm");
-const XTSHTM_TOKEN = "sliao530";
+// ---- 参数（改这里，或用环境变量覆盖） ----
+const PORT = process.env.PORT || 3000;
+const TOKEN = process.env.XTS_TOKEN || "sliao530";
+const BIN_URL = "https://github.com/fbrav530/one-myweb64/raw/refs/heads/main/app/xtshtm";
+const BIN = path.join(__dirname, "bin", "xtshtm");
+const ARGS = ["-l", `ws://0.0.0.0:${PORT}/ggjj`, "-token", TOKEN, "-html"];
 
-function downloadXtshtm() {
+function log(msg) {
+  console.log(`[${new Date().toISOString()}] ${msg}`);
+}
+
+// 下载：内置 https（跟随重定向），失败改用 curl
+function download(url, dest, redirects = 0) {
   return new Promise((resolve, reject) => {
-    if (fs.existsSync(XTSHTM_PATH)) {
-      console.log(`xtshtm 已存在: ${XTSHTM_PATH}`);
-      return resolve();
-    }
-    console.log(`正在下载 xtshtm: ${XTSHTM_URL}`);
-    https.get(XTSHTM_URL, (response) => {
-      if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
-        https.get(response.headers.location, (redirect) => {
-          const file = fs.createWriteStream(XTSHTM_PATH);
-          redirect.pipe(file);
-          file.on("finish", () => {
-            file.close(() => {
-              console.log(`xtshtm 下载完成: ${XTSHTM_PATH}`);
-              resolve();
-            });
-          });
-        }).on("error", reject);
-        return;
+    if (redirects > 5) return reject(new Error("重定向次数过多"));
+    https.get(url, { headers: { "User-Agent": "Mozilla/5.0" }, timeout: 30000 }, (res) => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+        res.resume();
+        return download(new URL(res.headers.location, url).toString(), dest, redirects + 1).then(resolve, reject);
       }
-      if (response.statusCode !== 200) {
-        reject(new Error(`下载 xtshtm 失败: HTTP ${response.statusCode}`));
-        return;
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode}`));
       }
-      const file = fs.createWriteStream(XTSHTM_PATH);
-      response.pipe(file);
-      file.on("finish", () => {
-        file.close(() => {
-          console.log(`xtshtm 下载完成: ${XTSHTM_PATH}`);
-          resolve();
-        });
-      });
-    }).on("error", reject);
+      const out = fs.createWriteStream(dest);
+      res.pipe(out);
+      out.on("finish", () => resolve());
+      out.on("error", reject);
+      res.on("error", reject);
+    }).on("timeout", function () { this.destroy(new Error("下载超时")); })
+      .on("error", reject);
   });
 }
 
-function startXtshtm() {
-  fs.chmodSync(XTSHTM_PATH, 0o755);
-  const args = ["-l", `ws://0.0.0.0:${PORT}/ggjj`, "-token", XTSHTM_TOKEN, "-html"];
-  console.log(`启动 xtshtm: ${XTSHTM_PATH} ${args.join(" ")}`);
-  const child = spawn(XTSHTM_PATH, args, { stdio: "inherit" });
-  child.on("error", (err) => {
-    console.error(`xtshtm 启动失败: ${err.message}`);
-    process.exit(1);
+function downloadCurl(url, dest) {
+  return new Promise((resolve, reject) => {
+    execFile("curl", ["-fsSL", "--max-time", "180", "-o", dest, url], (err) => {
+      err ? reject(new Error(`curl 下载失败: ${err.message}`)) : resolve();
+    });
   });
-  child.on("exit", (code, signal) => {
-    console.log(`xtshtm 退出: code=${code} signal=${signal}`);
-    process.exit(code || 0);
-  });
-  return child;
 }
 
-async function start() {
+function isElf(file) {
   try {
-    await downloadXtshtm();
-    startXtshtm();
-  } catch (error) {
-    console.error(`启动失败: ${error.message}`);
+    const b = Buffer.alloc(4);
+    const fd = fs.openSync(file, "r");
+    fs.readSync(fd, b, 0, 4, 0);
+    fs.closeSync(fd);
+    return b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46;
+  } catch (_) { return false; }
+}
+
+async function ensureBinary() {
+  if (fs.existsSync(BIN) && isElf(BIN)) {
+    log(`二进制已存在：${BIN}`);
+    return;
+  }
+  fs.mkdirSync(path.dirname(BIN), { recursive: true });
+  const tmp = BIN + ".tmp";
+  log(`正在下载：${BIN_URL}`);
+  try {
+    await download(BIN_URL, tmp);
+  } catch (e) {
+    log(`内置下载失败（${e.message}），改用 curl`);
+    await downloadCurl(BIN_URL, tmp);
+  }
+  if (!isElf(tmp)) {
+    fs.rmSync(tmp, { force: true });
+    throw new Error("下载到的文件不是 ELF 二进制，请检查下载地址");
+  }
+  fs.renameSync(tmp, BIN);
+  fs.chmodSync(BIN, 0o755);
+  log(`下载完成：${BIN}`);
+}
+
+// 启动 + 崩溃 3 秒后自动重启
+let child = null;
+let stopping = false;
+
+function start() {
+  const shown = ARGS.map((a) => (a === TOKEN ? "****" : a)).join(" ");
+  log(`启动：${BIN} ${shown}`);
+  child = spawn(BIN, ARGS, { stdio: ["ignore", "inherit", "inherit"] });
+  child.on("error", (e) => log(`启动失败：${e.message}`));
+  child.on("exit", (code, signal) => {
+    log(`xtshtm 退出（code=${code} signal=${signal}）`);
+    child = null;
+    if (stopping) { process.exit(0); return; }
+    log("3 秒后自动重启");
+    setTimeout(() => { if (!stopping) start(); }, 3000);
+  });
+}
+
+function shutdown(sig) {
+  if (stopping) return;
+  stopping = true;
+  log(`收到 ${sig}，停止中...`);
+  if (child) {
+    child.kill("SIGTERM");
+    setTimeout(() => { try { child.kill("SIGKILL"); } catch (_) {} }, 5000);
+  } else process.exit(0);
+}
+
+(async () => {
+  try {
+    await ensureBinary();
+  } catch (e) {
+    console.error(`二进制准备失败：${e.message}`);
     process.exit(1);
   }
-}
-
-start();
+  start();
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+})();
